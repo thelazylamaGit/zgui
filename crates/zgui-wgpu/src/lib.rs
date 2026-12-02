@@ -391,7 +391,7 @@ pub struct SurfaceRenderCx<'a> {
     /// Whether another frame was asked for; written through
     /// [`request_animation_frame`](SurfaceRenderCx::request_animation_frame).
     animate: &'a mut bool,
-    /// The device and what zgui keeps beside it, for [`render_vello`](Self::render_vello).
+    /// The device and what zgui keeps beside it, for [`with_vello`](Self::with_vello).
     gpu: &'a Arc<Gpu>,
 }
 
@@ -458,11 +458,8 @@ impl SurfaceRenderCx<'_> {
                 .contains(wgpu::TextureUsages::STORAGE_BINDING),
             "Vello writes the texture from a compute pass: return STORAGE_BINDING from SurfaceRenderer::usage",
         );
-        let shared = zgui_render_vector_vello::device::for_gpu(self.gpu)?;
-        // Measured the way the window's own first rasterisation is, so the renderer's fixed
-        // memory is attributed to it whichever draws first.
-        shared.measuring(self.gpu, || {
-            shared.lock().render_to_texture(
+        self.with_vello(|renderer| {
+            renderer.render_to_texture(
                 self.device,
                 self.queue,
                 scene,
@@ -474,7 +471,49 @@ impl SurfaceRenderCx<'_> {
                     antialiasing_method: vello::AaConfig::Area,
                 },
             )
-        })
+        })?
+    }
+
+    /// Lends `f` the Vello renderer the window draws its own vector content with, for a
+    /// renderer that combines Vello with drawing of its own.
+    ///
+    /// It is the renderer [`render_vello`](Self::render_vello) draws with, shared by everything
+    /// on this device and locked while `f` runs, so `f` should draw and return rather than wait
+    /// on anything. What `f` draws into, and with which texture usages, is up to it.
+    ///
+    /// ```no_run
+    /// use zgui_wgpu::{SurfaceRenderCx, vello};
+    ///
+    /// fn draw(cx: &SurfaceRenderCx<'_>, scene: &vello::Scene) -> Result<(), vello::Error> {
+    ///     cx.with_vello(|renderer| {
+    ///         renderer.render_to_texture(
+    ///             cx.device,
+    ///             cx.queue,
+    ///             scene,
+    ///             cx.view,
+    ///             &vello::RenderParams {
+    ///                 base_color: vello::peniko::Color::WHITE,
+    ///                 width: cx.size.width,
+    ///                 height: cx.size.height,
+    ///                 antialiasing_method: vello::AaConfig::Area,
+    ///             },
+    ///         )
+    ///     })?
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// When the device cannot run Vello, which needs compute shaders and writable storage
+    /// textures.
+    pub fn with_vello<R>(
+        &self,
+        f: impl FnOnce(&mut vello::Renderer) -> R,
+    ) -> Result<R, vello::Error> {
+        let shared = zgui_render_vector_vello::device::for_gpu(self.gpu)?;
+        // Measured the way the window's own first rasterisation is, so the renderer's fixed
+        // memory is attributed to it whichever draws first.
+        Ok(shared.measuring(self.gpu, || f(&mut shared.lock())))
     }
 }
 
