@@ -38,6 +38,14 @@ impl PipelineCache {
     /// The blob is keyed by the adapter's identity, because a blob written by one driver is not
     /// merely useless to another — it is data that driver will refuse or misread.
     pub fn load(gpu: &Gpu) -> Self {
+        Self::load_named(gpu, "")
+    }
+
+    /// Loads the cache for `gpu`'s adapter from the file whose name starts with `prefix`.
+    ///
+    /// Each cache that has its own owner uses its own prefix, so that one cache does not overwrite
+    /// the file of the other.
+    pub(crate) fn load_named(gpu: &Gpu, prefix: &str) -> Self {
         if !gpu
             .device()
             .features()
@@ -45,7 +53,7 @@ impl PipelineCache {
         {
             return Self::default();
         }
-        let Some(path) = path_for(gpu) else {
+        let Some(path) = path_for(gpu, prefix) else {
             return Self::default();
         };
         let data = std::fs::read(&path).ok();
@@ -137,9 +145,9 @@ impl PipelineCache {
 }
 
 /// Where `gpu`'s cache blob lives, or `None` when the adapter has no stable identity to key it by.
-fn path_for(gpu: &Gpu) -> Option<PathBuf> {
+fn path_for(gpu: &Gpu, prefix: &str) -> Option<PathBuf> {
     let key = wgpu::util::pipeline_cache_key(&gpu.adapter().get_info())?;
-    Some(directory()?.join(key))
+    Some(directory()?.join(format!("{prefix}{key}")))
 }
 
 /// The directory that keeps the cache blobs of every zgui crate.

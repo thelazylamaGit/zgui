@@ -1,13 +1,14 @@
 //! Opening a device, and what the one that opened can do.
 
 use std::ffi::CStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use zgui_render::RenderCapabilities;
 
 use crate::gpu::adapter;
 use crate::gpu::extensions;
 use crate::gpu::loss::DeviceLoss;
+use crate::gpu::pipeline_cache::PipelineCache;
 
 /// The optional features asked for when they are offered, and done without when they are not.
 ///
@@ -123,6 +124,8 @@ pub struct Gpu {
     loss: Arc<DeviceLoss>,
     /// Whether another program part opened the device and gave it to this one.
     adopted: bool,
+    /// The cache for pipelines that code outside the renderer builds, loaded on first use.
+    shared_pipelines: OnceLock<Mutex<PipelineCache>>,
 }
 
 impl Gpu {
@@ -242,6 +245,7 @@ impl Gpu {
             extensions,
             loss,
             adopted: false,
+            shared_pipelines: OnceLock::new(),
         }
     }
 
@@ -296,6 +300,7 @@ impl Gpu {
             extensions: Vec::new(),
             loss: Arc::new(DeviceLoss::new()),
             adopted: true,
+            shared_pipelines: OnceLock::new(),
         })
     }
 
@@ -368,6 +373,31 @@ impl Gpu {
     /// still gets its staging memory back.
     pub fn reclaim(&self) {
         let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    /// The compiled-pipeline cache for pipelines that code outside the renderer builds on this
+    /// device, for example a surface renderer.
+    ///
+    /// Build a pipeline with this cache to keep its compiled form between runs. The renderer writes
+    /// the cache to disk after it presents a frame. All users on this device share one cache, in a
+    /// file of its own. `None` when the device keeps no pipeline cache.
+    pub fn shared_pipeline_cache(&self) -> Option<wgpu::PipelineCache> {
+        let shared = self
+            .shared_pipelines
+            .get_or_init(|| Mutex::new(PipelineCache::load_named(self, "shared-")));
+        let cache = shared.lock().unwrap_or_else(|held| held.into_inner());
+        cache.handle().cloned()
+    }
+
+    /// Writes the shared pipeline cache to disk when a pipeline was built with it since the last
+    /// write.
+    pub(crate) fn store_shared_pipeline_cache(&self) {
+        if let Some(shared) = self.shared_pipelines.get() {
+            shared
+                .lock()
+                .unwrap_or_else(|held| held.into_inner())
+                .store();
+        }
     }
 
     /// Blocks until everything submitted has finished.

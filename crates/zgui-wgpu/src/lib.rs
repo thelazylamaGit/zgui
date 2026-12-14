@@ -90,6 +90,15 @@ impl GpuShare {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+
+    /// The compiled-pipeline cache to build this producer's pipelines with.
+    ///
+    /// The cache keeps compiled pipelines between runs. It is the one
+    /// [`SurfaceRenderCx::pipeline_cache`] gives, shared by all producers on this device. `None`
+    /// when the device keeps no pipeline cache.
+    pub fn pipeline_cache(&self) -> Option<wgpu::PipelineCache> {
+        self.gpu.shared_pipeline_cache()
+    }
 }
 
 /// What the natural size of a surface's content is, before CSS has its say.
@@ -400,6 +409,41 @@ impl SurfaceRenderCx<'_> {
     /// renderer that stops calling it stops being called until a [`SurfaceInvalidator`] asks.
     pub fn request_animation_frame(&mut self) {
         *self.animate = true;
+    }
+
+    /// The compiled-pipeline cache to build this renderer's pipelines with.
+    ///
+    /// The cache keeps compiled pipelines between runs, so a later run builds them from the cache.
+    /// All surface renderers on this device share it, and zgui writes it to disk after it presents
+    /// the frame. Ask for it when you build pipelines. `None` when the device keeps no pipeline
+    /// cache.
+    ///
+    /// ```no_run
+    /// use zgui_wgpu::{SurfaceRenderCx, wgpu};
+    ///
+    /// fn build(cx: &SurfaceRenderCx<'_>, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule)
+    /// -> wgpu::RenderPipeline {
+    ///     let cache = cx.pipeline_cache();
+    ///     cx.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    ///         label: Some("my surface"),
+    ///         layout: Some(layout),
+    ///         vertex: wgpu::VertexState {
+    ///             module,
+    ///             entry_point: Some("vs_main"),
+    ///             compilation_options: Default::default(),
+    ///             buffers: &[],
+    ///         },
+    ///         primitive: Default::default(),
+    ///         depth_stencil: None,
+    ///         multisample: Default::default(),
+    ///         fragment: None,
+    ///         multiview_mask: None,
+    ///         cache: cache.as_ref(),
+    ///     })
+    /// }
+    /// ```
+    pub fn pipeline_cache(&self) -> Option<wgpu::PipelineCache> {
+        self.gpu.shared_pipeline_cache()
     }
 
     /// Draws `scene` over the whole texture, on `base_color`, with the Vello renderer the window

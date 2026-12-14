@@ -330,6 +330,7 @@ impl Renderer for WgpuRenderer {
             zgui_profile::latency::mark("sub.held");
             self.present_composed_next = true;
             self.pipelines.borrow().persist();
+            self.gpu.store_shared_pipeline_cache();
             counter::add(Counter::DamagePx, Self::redrawn(damage, &self.composed));
             return FrameOutcome::Skipped(SkipReason::Held);
         }
@@ -750,6 +751,7 @@ impl WgpuRenderer {
         // After the present, so the frame reaches the screen first. It does nothing unless this
         // frame built a pipeline, such as the first one for a group target format.
         self.pipelines.borrow().persist();
+        self.gpu.store_shared_pipeline_cache();
 
         if response.force_full_damage {
             // The surface changed underneath the frame and nothing observed what the compositor
