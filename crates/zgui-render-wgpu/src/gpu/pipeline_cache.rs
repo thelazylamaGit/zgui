@@ -7,6 +7,7 @@
 //! nothing and passes.
 
 use std::cell::Cell;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -141,14 +142,132 @@ fn path_for(gpu: &Gpu) -> Option<PathBuf> {
     Some(directory()?.join(key))
 }
 
-/// The directory cache blobs are kept in.
-fn directory() -> Option<PathBuf> {
-    if let Ok(named) = std::env::var(DIRECTORY_VARIABLE) {
-        return Some(PathBuf::from(named));
+/// The directory that keeps the cache blobs of every zgui crate.
+///
+/// [`DIRECTORY_VARIABLE`] names it when it is set. Otherwise it is `zgui/pipelines` in the user's
+/// cache directory: `%LOCALAPPDATA%` on Windows, `$XDG_CACHE_HOME` or `~/.cache` on other
+/// platforms. `None` when the environment names no such directory.
+pub fn directory() -> Option<PathBuf> {
+    directory_from(|name| std::env::var_os(name), cfg!(windows))
+}
+
+/// [`directory`], reading the environment through `var`, for Windows when `windows` is true.
+fn directory_from(var: impl Fn(&str) -> Option<OsString>, windows: bool) -> Option<PathBuf> {
+    // An empty variable is the same as an unset one.
+    let var = |name: &str| {
+        var(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(named) = var(DIRECTORY_VARIABLE) {
+        return Some(named);
     }
-    let home = std::env::var("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::var("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .ok()?;
-    Some(home.join("zgui").join("pipelines"))
+    // Windows sets `LOCALAPPDATA` for every user. It sets no `HOME`, so a process that a shell did
+    // not start finds no directory through `HOME`.
+    let base = windows
+        .then(|| var("LOCALAPPDATA"))
+        .flatten()
+        .or_else(|| var("XDG_CACHE_HOME"))
+        .or_else(|| var("HOME").map(|home| home.join(".cache")))?;
+    Some(base.join("zgui").join("pipelines"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An environment that holds `set` and nothing else.
+    fn env(set: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let set: Vec<(String, OsString)> = set
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).into()))
+            .collect();
+        move |name| {
+            set.iter()
+                .find(|(held, _)| held == name)
+                .map(|(_, value)| value.clone())
+        }
+    }
+
+    #[test]
+    fn the_named_directory_comes_first_on_every_platform() {
+        let set = env(&[
+            (DIRECTORY_VARIABLE, "/named"),
+            ("LOCALAPPDATA", "C:/local"),
+            ("XDG_CACHE_HOME", "/xdg"),
+            ("HOME", "/home/user"),
+        ]);
+        assert_eq!(directory_from(&set, true), Some(PathBuf::from("/named")));
+        assert_eq!(directory_from(&set, false), Some(PathBuf::from("/named")));
+    }
+
+    #[test]
+    fn windows_uses_local_app_data() {
+        let set = env(&[("LOCALAPPDATA", "C:/local"), ("HOME", "/home/user")]);
+        assert_eq!(
+            directory_from(set, true),
+            Some(PathBuf::from("C:/local").join("zgui").join("pipelines"))
+        );
+    }
+
+    #[test]
+    fn windows_without_local_app_data_uses_home() {
+        let set = env(&[("HOME", "/home/user")]);
+        assert_eq!(
+            directory_from(set, true),
+            Some(
+                PathBuf::from("/home/user")
+                    .join(".cache")
+                    .join("zgui")
+                    .join("pipelines")
+            )
+        );
+    }
+
+    #[test]
+    fn other_platforms_use_xdg_then_home() {
+        let both = env(&[
+            ("LOCALAPPDATA", "C:/local"),
+            ("XDG_CACHE_HOME", "/xdg"),
+            ("HOME", "/home/user"),
+        ]);
+        assert_eq!(
+            directory_from(both, false),
+            Some(PathBuf::from("/xdg").join("zgui").join("pipelines"))
+        );
+        let home = env(&[("HOME", "/home/user")]);
+        assert_eq!(
+            directory_from(home, false),
+            Some(
+                PathBuf::from("/home/user")
+                    .join(".cache")
+                    .join("zgui")
+                    .join("pipelines")
+            )
+        );
+    }
+
+    #[test]
+    fn an_empty_variable_counts_as_unset() {
+        let set = env(&[
+            (DIRECTORY_VARIABLE, ""),
+            ("XDG_CACHE_HOME", ""),
+            ("HOME", "/home/user"),
+        ]);
+        assert_eq!(
+            directory_from(set, false),
+            Some(
+                PathBuf::from("/home/user")
+                    .join(".cache")
+                    .join("zgui")
+                    .join("pipelines")
+            )
+        );
+    }
+
+    #[test]
+    fn no_directory_without_a_variable() {
+        assert_eq!(directory_from(env(&[]), true), None);
+        assert_eq!(directory_from(env(&[]), false), None);
+    }
 }

@@ -8,9 +8,10 @@
 use std::path::PathBuf;
 
 use zgui_render_wgpu::Gpu;
+use zgui_render_wgpu::gpu::pipeline_cache::directory;
 
 /// The environment variable naming where the blob is kept.
-pub const DIRECTORY_VARIABLE: &str = "ZGUI_CACHE_DIR";
+pub use zgui_render_wgpu::gpu::pipeline_cache::DIRECTORY_VARIABLE;
 
 /// A compiled-pipeline cache, or nothing where the device offers none.
 #[derive(Debug, Default)]
@@ -101,16 +102,4 @@ fn create(gpu: &Gpu, data: Option<&[u8]>) -> wgpu::PipelineCache {
 fn path_for(gpu: &Gpu) -> Option<PathBuf> {
     let key = wgpu::util::pipeline_cache_key(&gpu.adapter().get_info())?;
     Some(directory()?.join(format!("vector-{key}")))
-}
-
-/// The directory blobs are kept in.
-fn directory() -> Option<PathBuf> {
-    if let Ok(named) = std::env::var(DIRECTORY_VARIABLE) {
-        return Some(PathBuf::from(named));
-    }
-    let home = std::env::var("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::var("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .ok()?;
-    Some(home.join("zgui").join("pipelines"))
 }
